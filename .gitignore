@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.agent-artifacts/
+.agent-eye/
+.DS_Store
+*.log
+.env
+.env.*
+test-results/
+playwright-report/
+coverage/
+.tmp-test/
