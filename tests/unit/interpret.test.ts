@@ -160,4 +160,16 @@ describe("interpret", () => {
     expect(result[0]).toMatchObject({ kind: "connect", from: "C", to: "D", text: "F19", needsCrop: true });
     expect(result[0].elementIds).toEqual(["head", "lbl", "line"]);
   });
+
+  it("keeps the label typed inside a shape or on an arrow (Excalidraw bound text)", () => {
+    const box: InkElement = { id: "box", type: "rectangle", x: 700, y: 400, width: 160, height: 80, text: "去重關卡" };
+    const note = text("n", 880, 410, "補充");
+    const r = interpret([box, note], layout);
+    expect(r).toHaveLength(1);
+    expect(r[0]).toMatchObject({ kind: "new-node", text: "去重關卡\n補充" });
+    const arrow: InkElement = { ...stroke("arr", "arrow", [{ x: 100, y: 240 }, { x: 400, y: 240 }]), text: "F19" };
+    expect(interpret([arrow], layout)[0]).toMatchObject({ kind: "connect", from: "C", to: "D", text: "F19" });
+    const ring: InkElement = { ...circle("ring", { x: -25, y: -25, w: 250, h: 130 }), type: "ellipse", text: "合併？" };
+    expect(interpret([ring], layout)[0]).toMatchObject({ kind: "circle", nodes: ["A"], text: "合併？" });
+  });
 });

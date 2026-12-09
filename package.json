@@ -16,7 +16,10 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test",
-    "start": "node dist/mcp/index.js"
+    "start": "node dist/mcp/index.js",
+    "pretest": "npm run build",
+    "test:unit": "vitest run tests/unit",
+    "test:all": "npm test && playwright test"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
@@ -27,6 +30,7 @@
   "devDependencies": {
     "@excalidraw/excalidraw": "0.18.1",
     "@playwright/test": "1.65.2",
+    "@types/jsdom": "^30.0.0",
     "@types/node": "26.6.11",
     "@types/qrcode": "1.5.6",
     "@types/react": "19.3.3",
@@ -34,6 +38,7 @@
     "@types/ws": "8.18.2",
     "@vitejs/plugin-react": "6.3.1",
     "esbuild": "0.28.2",
+    "jsdom": "^31.0.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "typescript": "7.0.2",
