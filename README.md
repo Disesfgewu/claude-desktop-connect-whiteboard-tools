@@ -74,9 +74,31 @@ mkdir -p ~/.claude/skills && cp -R skill ~/.claude/skills/sketchpad
 
 ```bash
 npm run typecheck
-npm test                 # 單元測試
-npm run build && npm run test:e2e   # 端到端測試（Playwright）
-npm run dev:web          # 白板網頁開發伺服器（代理到 8790）
+npm test              # 建置後跑單元＋整合測試（vitest，約 580 項）
+npm run test:e2e      # 端到端測試（Playwright：Chromium＝Sidecar、WebKit＝iPad）
+npm run test:all      # 全部
+npm run dev:web       # 白板網頁開發伺服器（代理到 8790）
+```
+
+第一次跑端到端測試前先安裝瀏覽器：`npx playwright install chromium webkit`。
+
+測試範圍：
+
+| 範圍 | 檔案 |
+|---|---|
+| 幾何、標註判讀（含決定性、效能、真實版面尺寸） | `tests/unit/geometry*.test.ts`、`interpret*.test.ts` |
+| 匯入（nodes.json、Mermaid 各種語法）與版面配置繞線 | `tests/unit/importers.edge.test.ts`、`layout*.test.ts` |
+| 資料儲存、路徑安全、唯讀 git、符號連結 | `tests/unit/store.edge.test.ts`、`source.edge.test.ts` |
+| HTTP／WebSocket：token、錯誤碼、大小上限、路徑穿越、閒置關閉 | `tests/unit/server.edge.test.ts` |
+| 多對話協調、token 沿用、連接埠被占用 | `tests/unit/session.edge.test.ts`、`tests/integration/` |
+| 每個 MCP 工具的參數與邊界情況 | `tests/unit/tools.test.ts` |
+| 前端模組（jsdom） | `tests/unit/web.*.test.ts` |
+| 實際瀏覽器操作：各種標註、節點面板、鎖定、XSS、大圖、離線補傳、多裝置、各種螢幕尺寸 | `tests/e2e/` |
+
+選用：用本機真實專案的架構檔檢查繞線（唯讀）：
+
+```bash
+SKETCHPAD_TEST_REPO=<專案路徑> SKETCHPAD_TEST_NODES=<ref>:<nodes.json 路徑> npx vitest run tests/unit/layout.test.ts
 ```
 
 授權：MIT
