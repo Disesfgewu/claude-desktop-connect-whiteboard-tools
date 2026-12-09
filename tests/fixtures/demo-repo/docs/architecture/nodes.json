@@ -1,0 +1,27 @@
+{
+  "version": "2026-12-01",
+  "assumption": "示範用的假架構，只用來測試。",
+  "bands": [
+    { "id": "A", "name": "資料接收" },
+    { "id": "B", "name": "決策" },
+    { "id": "C", "name": "執行" }
+  ],
+  "nodes": [
+    { "id": "A1", "band": "A", "pos": [0, 0], "kind": "process", "title": "感測資料", "owner": "SP-01", "in": "原始訊號", "out": "時間窗特徵" },
+    { "id": "A2", "band": "A", "pos": [0, 1], "kind": "decision", "title": "觸發？", "owner": "SP-01", "branch": "是 → 檢索；否 → 持續監看" },
+    { "id": "A3", "band": "A", "pos": [0, 2], "kind": "terminal", "title": "持續監看", "owner": "SP-01" },
+    { "id": "B1", "band": "B", "pos": [0, 0], "kind": "process", "title": "檢索案例", "owner": "SP-02", "packages": ["retrieve"] },
+    { "id": "B2", "band": "B", "pos": [0, 1], "kind": "process", "title": "規則驗證", "owner": "SP-02" },
+    { "id": "C1", "band": "C", "pos": [0, 0], "kind": "secure", "title": "權限與權杖", "owner": "SP-03" },
+    { "id": "C2", "band": "C", "pos": [0, 1], "kind": "process", "title": "執行指令", "owner": "SP-03" }
+  ],
+  "edges": [
+    { "from": "A1", "to": "A2", "label": "", "type": "main" },
+    { "from": "A2", "to": "A3", "label": "否", "type": "main" },
+    { "from": "A2", "to": "B1", "label": "是", "type": "main" },
+    { "from": "B1", "to": "B2", "label": "F01", "type": "main" },
+    { "from": "B2", "to": "C1", "label": "F02", "type": "main" },
+    { "from": "C1", "to": "C2", "label": "", "type": "main" },
+    { "from": "C2", "to": "A1", "label": "回饋", "type": "fb" }
+  ]
+}
