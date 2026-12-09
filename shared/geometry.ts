@@ -100,7 +100,14 @@ export function inkAbsolutePoints(el: InkElement): Point[] {
 }
 
 export function inkBBox(el: InkElement): Rect {
-  if (el.type === "text") return { x: el.x, y: el.y, w: el.width, h: el.height };
+  if (el.type === "text") {
+    return {
+      x: Math.min(el.x, el.x + el.width),
+      y: Math.min(el.y, el.y + el.height),
+      w: Math.abs(el.width),
+      h: Math.abs(el.height),
+    };
+  }
   const points = inkAbsolutePoints(el);
   if (points.length === 0) return { x: el.x, y: el.y, w: 0, h: 0 };
   const xs = points.map(p => p.x);
@@ -108,4 +115,25 @@ export function inkBBox(el: InkElement): Rect {
   const x = Math.min(...xs);
   const y = Math.min(...ys);
   return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+}
+
+/** 矩形與折線之間的最短距離（相交時為 0） */
+export function rectPolylineGap(rect: Rect, points: Point[]): number {
+  if (!points.length) return Infinity;
+  if (points.length === 1) return rectGap(rect, { x: points[0].x, y: points[0].y, w: 0, h: 0 });
+  const corners = [
+    { x: rect.x, y: rect.y },
+    { x: rect.x + rect.w, y: rect.y },
+    { x: rect.x, y: rect.y + rect.h },
+    { x: rect.x + rect.w, y: rect.y + rect.h },
+  ];
+  let best = Infinity;
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1];
+    const b = points[i];
+    if (segmentIntersectsRect(a, b, rect)) return 0;
+    for (const c of corners) best = Math.min(best, distPointToSegment(c, a, b));
+    for (const p of [a, b]) best = Math.min(best, rectGap(rect, { x: p.x, y: p.y, w: 0, h: 0 }));
+  }
+  return best;
 }

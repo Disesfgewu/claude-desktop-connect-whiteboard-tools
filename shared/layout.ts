@@ -37,7 +37,12 @@ function assignPositions(nodes: ArchNode[]): Map<string, [number, number]> {
   const used = new Set<string>();
   for (const n of nodes) {
     if (Array.isArray(n.pos) && n.pos.length === 2) {
-      const p: [number, number] = [Number(n.pos[0]) || 0, Number(n.pos[1]) || 0];
+      const p: [number, number] = [
+        Math.max(0, Math.round(Number(n.pos[0]) || 0)),
+        Math.max(0, Math.round(Number(n.pos[1]) || 0)),
+      ];
+      // 兩個節點寫了同一格：後面的往右找空格，避免重疊
+      while (used.has(p.join(","))) p[1]++;
       out.set(n.id, p);
       used.add(p.join(","));
     }
@@ -129,7 +134,7 @@ export function computeLayout(model: ArchModel): Layout {
       to: e.to,
       label: e.label || undefined,
       type: e.type,
-      points: route(a, b, cells.get(a.id)!, cells.get(b.id)!, nodes, lane(idx, count)),
+      points: route(a, b, cells.get(a.id)!, cells.get(b.id)!, nodes, lane(idx, count), parallel(count)),
     });
   });
 
@@ -155,6 +160,10 @@ function leftEdgeX(n: LayoutNode, y: number): number {
   return n.rect.x;
 }
 
+function rightEdgeX(n: LayoutNode, y: number): number {
+  return 2 * (n.rect.x + n.rect.w / 2) - leftEdgeX(n, y);
+}
+
 /** 形狀在垂直線 x 上的上緣或下緣 y */
 function vEdgeY(n: LayoutNode, x: number, bottom: boolean): number {
   const c = center(n.rect);
@@ -175,6 +184,13 @@ interface Cell {
 }
 
 /** 平行線段錯開的位移，避免多條連線疊在同一條通道上 */
+/** 同一對節點的第 n 條直線連線：0、+12、-12、+24、-24… */
+function parallel(count: number): number {
+  if (count <= 1) return 0;
+  const k = Math.ceil((count - 1) / 2) * 12;
+  return count % 2 === 0 ? k : -k;
+}
+
 function lane(idx: number, count: number): number {
   return (((idx * 7) % 5) - 2) * 6 + (count - 1) * 10;
 }
@@ -193,23 +209,22 @@ function blocked(p: Point, q: Point, nodes: LayoutNode[], skip: Set<string>): bo
  * - 同列相鄰、或同欄中間沒有節點：直線
  * - 其他：離開起點 → 起點上方或下方的水平通道 → 終點左側的垂直通道 → 從左側進入終點
  */
-function route(a: LayoutNode, b: LayoutNode, ca: Cell, cb: Cell, nodes: LayoutNode[], off: number): Point[] {
+function route(a: LayoutNode, b: LayoutNode, ca: Cell, cb: Cell, nodes: LayoutNode[], off: number, par: number): Point[] {
   const A = center(a.rect);
   const B = center(b.rect);
   const skip = new Set([a.id, b.id]);
-  const left = (r: Rect) => r.x;
-  const right = (r: Rect) => r.x + r.w;
 
-  // 同一列：左右直線
+  // 同一列：左右直線（平行的多條線上下錯開）
   if (Math.abs(A.y - B.y) < 1) {
-    const p = { x: A.x < B.x ? right(a.rect) : left(a.rect), y: A.y };
-    const q = { x: A.x < B.x ? left(b.rect) : right(b.rect), y: B.y };
+    const y = A.y + par;
+    const p = { x: A.x < B.x ? rightEdgeX(a, y) : leftEdgeX(a, y), y };
+    const q = { x: A.x < B.x ? leftEdgeX(b, y) : rightEdgeX(b, y), y };
     if (!blocked(p, q, nodes, skip)) return [p, q];
   }
   // 同一欄：上下直線
   if (Math.abs(A.x - B.x) < 1) {
     const down = B.y > A.y;
-    const x = A.x + off / 2;
+    const x = A.x + par;
     const p = { x, y: vEdgeY(a, x, down) };
     const q = { x, y: vEdgeY(b, x, !down) };
     if (!blocked(p, q, nodes, skip)) return [p, q];

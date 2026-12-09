@@ -2,7 +2,7 @@
 import type { ArchBand, ArchEdge, ArchModel, ArchNode } from "../../shared/types";
 
 export function fromNodesJson(input: unknown): ArchModel {
-  if (!input || typeof input !== "object") throw new Error("nodes.json 內容必須是物件");
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("nodes.json 內容必須是物件");
   const obj = input as Record<string, unknown>;
   if (!Array.isArray(obj.nodes)) throw new Error("nodes.json 缺少 nodes 陣列");
 
@@ -53,7 +53,8 @@ export function fromNodesJson(input: unknown): ArchModel {
 
 // ---------- Mermaid ----------
 
-const ID_RE = /^([A-Za-z0-9_\u3400-\u9fff][\w\-.\u3400-\u9fff]*)/;
+// 「-」「.」只有在後面不是箭頭符號時才算 id 的一部分：F19-V2 是 id，A-->B 的 A 後面是箭頭
+const ID_RE = /^([A-Za-z0-9_\u3400-\u9fff](?:[\w\u3400-\u9fff]|[-.](?![-.>=]))*)/;
 // 由長到短，避免 ( 先吃掉 ([ 這類組合
 const SHAPES: { open: string; close: string; kind: string }[] = [
   { open: "([", close: "])", kind: "terminal" },
@@ -88,7 +89,13 @@ function parseNode(s: string): { node: NodeTok; rest: string } | null {
   let rest = s.slice(id.length);
   for (const sh of SHAPES) {
     if (rest.startsWith(sh.open)) {
-      const end = rest.indexOf(sh.close, sh.open.length);
+      let from = sh.open.length;
+      // 引號內的括號、| 與箭頭都屬於標籤
+      if (rest[from] === '"') {
+        const q = rest.indexOf('"', from + 1);
+        if (q > 0) from = q + 1;
+      }
+      const end = rest.indexOf(sh.close, from);
       if (end < 0) continue;
       const title = cleanLabel(rest.slice(sh.open.length, end));
       rest = rest.slice(end + sh.close.length);

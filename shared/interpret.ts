@@ -1,5 +1,5 @@
 import type { Annotation, AnnotationKind, InkElement, InterpretOptions, Layout, LayoutNode, Point, Rect } from "./types";
-import { inkAbsolutePoints, inkBBox, pointInPolygon, polylineLength, rectCenter, rectContainsPoint, rectExpand, rectGap, rectUnion, segmentIntersectsRect, segmentsIntersect } from "./geometry";
+import { inkAbsolutePoints, inkBBox, pointInPolygon, polylineLength, rectCenter, rectContainsPoint, rectExpand, rectGap, rectPolylineGap, rectUnion, segmentIntersectsRect, segmentsIntersect } from "./geometry";
 
 export const CLOSE_GAP_MIN = 30;
 export const SNAP = 24;
@@ -60,9 +60,7 @@ function draft(kind: AnnotationKind, elements: InkElement[], nodes: string[] = [
 
 /** 線狀標註（連線、劃掉）用到筆畫本身的距離，其他用外框距離 */
 function gapTo(a: Draft, rect: Rect): number {
-  if (a._pts && (a.kind === "connect" || a.kind === "strike")) {
-    return Math.min(...a._pts.map(p => rectGap(rect, { x: p.x, y: p.y, w: 0, h: 0 })));
-  }
+  if (a._pts && (a.kind === "connect" || a.kind === "strike")) return rectPolylineGap(rect, a._pts);
   return rectGap(a.bbox, rect);
 }
 
@@ -209,6 +207,18 @@ export function interpret(ink: InkElement[], layout: Layout, opts?: InterpretOpt
   return annotations.map(({ _pts, ...d }) => {
     void _pts;
     const elementIds = [...new Set(d.elementIds)].sort();
+    // 文字依閱讀順序（上到下、左到右）合併，和輸入順序無關
+    // 框或箭頭內的名稱（Excalidraw 綁定的文字）排最前面，其餘文字依閱讀順序
+    const els = elementIds.map(id => byId.get(id)!);
+    const labels = els.filter(el => el.type !== "text" && el.text);
+    const textEls = els.filter(el => el.type === "text");
+    if (labels.length || textEls.length) {
+      const byPos = (a: InkElement, b: InkElement) => {
+        const ba = inkBBox(a), bb = inkBBox(b);
+        return ba.y - bb.y || ba.x - bb.x || a.id.localeCompare(b.id);
+      };
+      d.text = [...labels.sort(byPos), ...textEls.sort(byPos)].map(el => el.text ?? "").filter(Boolean).join("\n");
+    }
     return {
       ...d, id: `a-${elementIds[0]}`, elementIds,
       nodes: [...new Set(d.nodes)].sort(), edges: [...new Set(d.edges)].sort(),
