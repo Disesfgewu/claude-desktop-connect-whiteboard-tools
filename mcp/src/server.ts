@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import QRCode from "qrcode";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { Draft, SubmitPayload } from "../../shared/types";
-import type { Store } from "./store";
+import { badInput, HttpError, notFound, type Store } from "./store";
 
 export interface ServerOptions {
   port: number;
@@ -95,7 +95,8 @@ export class BoardServer {
   async start(): Promise<void> {
     this.http = http.createServer((req, res) => {
       this.handle(req, res).catch((err) => {
-        sendJson(res, 500, { error: String(err?.message ?? err) });
+        const status = err instanceof HttpError ? err.status : 500;
+        sendJson(res, status, { error: String(err?.message ?? err) });
       });
     });
     this.wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
@@ -183,7 +184,16 @@ export class BoardServer {
 
   private async handle(req: http.IncomingMessage, res: http.ServerResponse) {
     const url = new URL(req.url ?? "/", "http://x");
-    const p = url.pathname;
+    let p: string;
+    let rawPath: string;
+    try {
+      p = decodeURIComponent(url.pathname);
+      rawPath = decodeURIComponent((req.url ?? "/").split("?")[0]);
+    } catch {
+      throw badInput("網址編碼錯誤");
+    }
+    // 用原始網址檢查（URL 解析器會先把 %2e%2e 正規化掉）
+    if ([p, rawPath].some((x) => x.includes("\0") || x.split(/[\\/]/).includes(".."))) throw badInput("不允許的路徑");
 
     if (p === "/api/health") return sendJson(res, 200, { ok: true, app: "sketchpad", pid: process.pid });
 
@@ -220,7 +230,7 @@ export class BoardServer {
     if (req.method === "POST" && p === "/api/draft") {
       const body = (await readJson(req)) as Draft & { board?: string };
       if (body.board && body.board !== board) return sendJson(res, 409, { error: "board-changed", board });
-      if (!Array.isArray(body.elements)) return sendJson(res, 400, { error: "elements 必須是陣列" });
+      if (!Array.isArray(body.elements)) throw badInput("elements 必須是陣列");
       const d = s.saveDraft(board, {
         canvas: String(body.canvas || "main"),
         elements: body.elements,
@@ -232,8 +242,8 @@ export class BoardServer {
     if (req.method === "POST" && p === "/api/submit") {
       const body = (await readJson(req)) as SubmitPayload & { board?: string };
       if (body.board && body.board !== board) return sendJson(res, 409, { error: "board-changed", board });
-      if (!Array.isArray(body.elements) || !Array.isArray(body.annotations))
-        return sendJson(res, 400, { error: "送出內容格式錯誤" });
+      if (!Array.isArray(body.elements) || !Array.isArray(body.annotations)) throw badInput("送出內容格式錯誤");
+      if (body.crops !== undefined && !Array.isArray(body.crops)) throw badInput("crops 必須是陣列");
       const rm = s.addRound(board, {
         canvas: String(body.canvas || "main"),
         elements: body.elements,
@@ -248,7 +258,7 @@ export class BoardServer {
     // 給其他 Claude 對話的控制端點（共用同一個伺服器時）
     if (req.method === "POST" && p === "/api/control/open") {
       const body = (await readJson(req)) as { board: string };
-      s.getMeta(body.board);
+      if (!s.hasBoard(body.board)) throw notFound(`找不到白板：${body.board}`);
       this.setBoard(body.board);
       return sendJson(res, 200, { ok: true, ...this.urls(), clients: this.clientCount });
     }
@@ -268,7 +278,7 @@ export class BoardServer {
   }
 
   private serveStatic(res: http.ServerResponse, p: string) {
-    let rel = decodeURIComponent(p);
+    let rel = p;
     if (rel === "/" || !path.extname(rel)) rel = "/index.html";
     const abs = path.resolve(this.webDir, "." + rel);
     if (!abs.startsWith(this.webDir + path.sep) || !fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
@@ -285,29 +295,36 @@ export class BoardServer {
 }
 
 function sendJson(res: http.ServerResponse, status: number, body: unknown) {
-  if (res.headersSent) return;
+  if (res.headersSent || res.destroyed) return;
   res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
   res.end(JSON.stringify(body));
 }
 
 function readJson(req: http.IncomingMessage): Promise<unknown> {
   return new Promise((resolve, reject) => {
+    const tooBig = () => new HttpError(413, `內容超過 ${MAX_BODY / 1024 / 1024} MB 上限`);
+    // 超過上限時不保存內容，但把剩下的讀完再回 413，客戶端才不會遇到連線重設
+    let over = Number(req.headers["content-length"] ?? 0) > MAX_BODY;
     let size = 0;
     const chunks: Buffer[] = [];
     req.on("data", (c: Buffer) => {
+      if (over) return;
       size += c.length;
       if (size > MAX_BODY) {
-        reject(new Error("內容太大"));
-        req.destroy();
+        over = true;
+        chunks.length = 0;
         return;
       }
       chunks.push(c);
     });
     req.on("end", () => {
+      if (over) return reject(tooBig());
       try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"));
-      } catch (e) {
-        reject(e);
+        const v = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+        if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error();
+        resolve(v);
+      } catch {
+        reject(badInput("內容不是有效的 JSON 物件"));
       }
     });
     req.on("error", reject);

@@ -13,6 +13,18 @@ import type {
   SubmitPayload,
 } from "../../shared/types";
 
+/** 帶 HTTP 狀態碼的錯誤：使用者輸入有誤（400）或找不到（404） */
+export class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+export const badInput = (m: string) => new HttpError(400, m);
+export const notFound = (m: string) => new HttpError(404, m);
+
 export function sketchpadHome(): string {
   return path.resolve(process.env.SKETCHPAD_HOME || path.join(os.homedir(), ".sketchpad"));
 }
@@ -20,12 +32,14 @@ export function sketchpadHome(): string {
 const NAME_RE = /^[\w\-\u3400-\u9fff]{1,64}$/;
 
 export function assertBoardName(name: string): string {
-  if (!NAME_RE.test(name)) throw new Error(`白板名稱只能用英數、底線、連字號或中文（1–64 字）：${name}`);
+  if (typeof name !== "string" || !NAME_RE.test(name)) throw badInput(`白板名稱只能用英數、底線、連字號或中文（1–64 字）：${name}`);
   return name;
 }
 
 function assertCanvas(canvas: string): string {
-  if (!/^[\w\-.\u3400-\u9fff]{1,64}$/.test(canvas)) throw new Error(`畫布名稱不合法：${canvas}`);
+  if (typeof canvas !== "string" || !/^[\w\-.\u3400-\u9fff]{1,64}$/.test(canvas) || /^\.+$/.test(canvas)) {
+    throw badInput(`畫布名稱不合法：${canvas}`);
+  }
   return canvas;
 }
 
@@ -100,7 +114,7 @@ export class Store {
 
   getMeta(name: string): BoardMeta {
     const m = this.readJson<BoardMeta>(path.join(this.boardDir(name), "board.json"));
-    if (!m) throw new Error(`找不到白板：${name}`);
+    if (!m) throw notFound(`找不到白板：${name}`);
     return m;
   }
 
@@ -165,6 +179,12 @@ export class Store {
     const meta0 = this.getMeta(name);
     const round = meta0.rounds + 1;
     const dir = this.roundDir(name, round);
+    // 先驗證並解碼所有圖片，任何一張無效就整輪拒絕
+    const full = payload.fullPng ? decodePng(payload.fullPng) : undefined;
+    const ids = new Set(payload.annotations.map((a) => a.id));
+    const crops = (payload.crops ?? [])
+      .filter((c) => ids.has(c.annotationId) && /^[\w\-:.]+$/.test(c.annotationId) && !/^\.+$/.test(c.annotationId))
+      .map((c) => ({ id: c.annotationId, buf: decodePng(c.png) }));
     const rm: RoundMeta = {
       round,
       canvas: payload.canvas,
@@ -173,16 +193,21 @@ export class Store {
       newAnnotationCount: payload.annotations.filter((a) => a.isNew).length,
       readByClaude: false,
     };
-    this.writeJson(path.join(dir, "scene.json"), { elements: payload.elements, view: payload.view });
-    this.writeJson(path.join(dir, "annotations.json"), payload.annotations);
-    this.writeJson(path.join(dir, "versions.json"), payload.versions);
-    if (payload.fullPng) this.writeFile(path.join(dir, "full.png"), decodePng(payload.fullPng));
-    const ids = new Set(payload.annotations.map((a) => a.id));
-    for (const c of payload.crops) {
-      if (!ids.has(c.annotationId) || !/^[\w\-:.]+$/.test(c.annotationId)) continue;
-      this.writeFile(path.join(dir, "crops", `${c.annotationId}.png`), decodePng(c.png));
+    // 寫進暫存資料夾，完成後一次改名，不會留下半寫入的回合
+    const tmp = path.join(path.dirname(dir), `.tmp-${path.basename(dir)}-${process.pid}-${Date.now()}`);
+    try {
+      this.writeJson(path.join(tmp, "scene.json"), { elements: payload.elements, view: payload.view });
+      this.writeJson(path.join(tmp, "annotations.json"), payload.annotations);
+      this.writeJson(path.join(tmp, "versions.json"), payload.versions ?? {});
+      if (full) this.writeFile(path.join(tmp, "full.png"), full);
+      for (const c of crops) this.writeFile(path.join(tmp, "crops", `${c.id}.png`), c.buf);
+      this.writeJson(path.join(tmp, "meta.json"), rm);
+      this.remove(dir);
+      fs.renameSync(tmp, dir);
+    } catch (e) {
+      this.remove(tmp);
+      throw e;
     }
-    this.writeJson(path.join(dir, "meta.json"), rm);
     // 送出也代表草稿已定版
     this.saveDraft(name, {
       canvas: payload.canvas,
@@ -199,7 +224,8 @@ export class Store {
     if (!fs.existsSync(dir)) return [];
     return fs
       .readdirSync(dir)
-      .sort()
+      .filter((d) => /^R\d+$/.test(d))
+      .sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)))
       .map((d) => this.readJson<RoundMeta>(path.join(dir, d, "meta.json")))
       .filter((m): m is RoundMeta => !!m);
   }
@@ -246,9 +272,11 @@ export class Store {
 }
 
 function decodePng(dataUrl: string): Buffer {
-  const m = /^data:image\/png;base64,(.+)$/s.exec(dataUrl);
-  if (!m) throw new Error("圖片必須是 PNG data URL");
+  const m = typeof dataUrl === "string" ? /^data:image\/png;base64,(.+)$/s.exec(dataUrl) : null;
+  if (!m) throw badInput("圖片必須是 PNG data URL");
   const buf = Buffer.from(m[1], "base64");
-  if (buf.length < 8 || buf.readUInt32BE(0) !== 0x89504e47) throw new Error("不是有效的 PNG");
+  if (buf.length < 33 || buf.readUInt32BE(0) !== 0x89504e47 || buf.readUInt32BE(4) !== 0x0d0a1a0a) {
+    throw badInput("不是有效的 PNG");
+  }
   return buf;
 }

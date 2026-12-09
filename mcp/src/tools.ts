@@ -56,7 +56,7 @@ export function describeAnnotation(a: Annotation, model: ArchModel): string {
   return parts.join("｜");
 }
 
-export function registerTools(mcp: McpServer, store: Store, session: Session) {
+export function registerTools(mcp: McpServer, store: Store, session: Session, cfg: { idleMinutes: number } = { idleMinutes: 30 }) {
   const boardOf = (b?: string) => {
     const name = b || store.getLastBoard();
     if (!name) throw new Error("還沒有任何白板，請先用 board_import 匯入架構，或用 board_open 指定新白板名稱");
@@ -91,7 +91,7 @@ export function registerTools(mcp: McpServer, store: Store, session: Session) {
         `平板網址（iPad／三星，同一個 Wi-Fi）：${r.lanUrl}`,
         `Mac 本機（Sidecar）：${r.localUrl}`,
         r.lanAvailable ? "" : "注意：找不到區網 IP，平板可能無法連線。",
-        `平板斷線閒置 ${process.env.SKETCHPAD_IDLE_MINUTES ?? 30} 分鐘會自動關閉；說「關白板」可立即關閉。`,
+        `平板斷線閒置 ${cfg.idleMinutes} 分鐘會自動關閉；說「關白板」可立即關閉。`,
         `QR code 圖檔：${qrPath}`,
         "請把上面的網址原樣顯示給使用者，並附上下面的文字 QR code（放在程式碼區塊中）：",
         "```",

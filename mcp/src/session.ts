@@ -60,6 +60,10 @@ export class Session {
     private opts: SessionOptions,
   ) {}
 
+  get idleMinutes() {
+    return this.opts.idleMinutes;
+  }
+
   get lockPath() {
     return path.join(this.store.home, "server.lock");
   }

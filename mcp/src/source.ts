@@ -24,8 +24,15 @@ export function resolveRepo(repo: string): string {
 export function git(repo: string, args: string[]): Promise<string> {
   const sub = args[0];
   if (!ALLOWED.has(sub)) throw new Error(`唯讀模式不允許 git ${sub}`);
-  for (const a of args.slice(1)) {
+  const rest = args.slice(1);
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
     if (a === "--") break;
+    // -e 後面是搜尋字串，不是選項
+    if (a === "-e") {
+      i++;
+      continue;
+    }
     if (FORBIDDEN_ARG.test(a)) throw new Error(`唯讀模式不允許參數 ${a}`);
   }
   return new Promise((resolve, reject) => {
@@ -53,21 +60,35 @@ function safeRel(p: string): string {
   return n;
 }
 
+/** ref 不能被 git 當成選項，也不能含空白、控制字元或冒號 */
+export function assertRef(ref: string): string {
+  if (!ref || ref.startsWith("-") || /[\s\0-\x1f\x7f:]/.test(ref) || ref.length > 200) {
+    throw new Error(`不合法的 git ref：${JSON.stringify(ref)}`);
+  }
+  return ref;
+}
+
+/** 統一換行，避免 CRLF 檔案的標題抓不到 */
+function normalizeEol(t: string): string {
+  return t.replace(/\r\n?/g, "\n");
+}
+
 function isGitRepo(repo: string) {
   return fs.existsSync(path.join(repo, ".git"));
 }
 
 export async function resolveCommit(repo: string, ref: string): Promise<string> {
-  return (await git(repo, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`])).trim();
+  return (await git(repo, ["rev-parse", "--verify", "--quiet", `${assertRef(ref)}^{commit}`])).trim();
 }
 
 /** 讀取檔案；有 ref 時讀該 commit 的版本，否則讀工作目錄 */
 export async function readSourceFile(repo: string, rel: string, ref?: string): Promise<string> {
   const r = safeRel(rel);
-  if (ref) return git(repo, ["show", `${ref}:${r}`]);
-  const abs = path.join(repo, r);
-  if (!abs.startsWith(repo + path.sep)) throw new Error(`路徑超出專案：${rel}`);
-  return fs.readFileSync(abs, "utf8");
+  if (ref !== undefined) return normalizeEol(await git(repo, ["show", `${assertRef(ref)}:${r}`]));
+  const root = fs.realpathSync(repo);
+  const abs = fs.realpathSync(path.join(repo, r));
+  if (!abs.startsWith(root + path.sep)) throw new Error(`路徑超出專案：${rel}`);
+  return normalizeEol(fs.readFileSync(abs, "utf8"));
 }
 
 export interface GrepHit {
@@ -83,13 +104,13 @@ export async function grepSource(
 ): Promise<GrepHit[]> {
   const paths = (opts.paths?.length ? opts.paths : ["."]).map(safeRel);
   const args = ["grep", "-n", "-I", opts.fixed ? "-F" : "-E", "-e", pattern];
-  if (opts.ref) args.push(opts.ref);
+  if (opts.ref !== undefined) args.push(assertRef(opts.ref));
   args.push("--", ...paths);
   if (!isGitRepo(repo)) return grepWorktree(repo, pattern, paths, !!opts.fixed);
   const out = await git(repo, args);
   const prefix = opts.ref ? `${opts.ref}:` : "";
   const hits: GrepHit[] = [];
-  for (const line of out.split("\n")) {
+  for (const line of normalizeEol(out).split("\n")) {
     if (!line) continue;
     const s = prefix && line.startsWith(prefix) ? line.slice(prefix.length) : line;
     const m = /^(.*?):(\d+):(.*)$/.exec(s);
@@ -103,15 +124,21 @@ function grepWorktree(repo: string, pattern: string, paths: string[], fixed: boo
   const hits: GrepHit[] = [];
   const walk = (rel: string) => {
     const abs = path.join(repo, rel);
-    if (!fs.existsSync(abs)) return;
-    const st = fs.statSync(abs);
+    let st: fs.Stats;
+    try {
+      st = fs.lstatSync(abs);
+    } catch {
+      return;
+    }
+    // 不跟隨符號連結：避免跳出專案或無限迴圈
+    if (st.isSymbolicLink()) return;
     if (st.isDirectory()) {
       if (/(^|\/)(node_modules|\.git)$/.test(rel)) return;
       for (const f of fs.readdirSync(abs)) walk(rel === "." ? f : `${rel}/${f}`);
     } else if (st.size < 4 * 1024 * 1024) {
       const text = fs.readFileSync(abs, "utf8");
       if (text.includes("\0")) return;
-      text.split("\n").forEach((l, i) => {
+      normalizeEol(text).split("\n").forEach((l, i) => {
         if (fixed ? l.includes(pattern) : re!.test(l)) hits.push({ file: rel, line: i + 1, text: l });
       });
     }
