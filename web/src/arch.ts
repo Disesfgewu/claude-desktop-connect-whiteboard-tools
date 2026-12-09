@@ -117,12 +117,17 @@ export function buildArch(model: ArchModel): { layout: Layout; elements: Excalid
   }
 
   const els = convertToExcalidrawElements(sk, { regenerateIds: false });
-  // 文字標籤（容器內的 bound text）也要鎖定並標上同一個 customData
+  // 容器內的文字標籤：改成由父元素推得的固定 id（每次產生都相同），並鎖定、帶同一個 customData
   const byId = new Map(els.map((e) => [e.id, e]));
+  const rename = new Map<string, string>();
+  for (const e of els) {
+    if (e.type === "text" && e.containerId) rename.set(e.id, `${e.containerId}:label`);
+  }
   const out = els.map((e) => {
     const parent = "containerId" in e && e.containerId ? byId.get(e.containerId) : undefined;
     const customData = { ...(parent?.customData ?? {}), ...(e.customData ?? {}), layer: "arch" };
-    return { ...e, locked: true, customData } as ExcalidrawElement;
+    const boundElements = e.boundElements?.map((b) => ({ ...b, id: rename.get(b.id) ?? b.id })) ?? e.boundElements;
+    return { ...e, id: rename.get(e.id) ?? e.id, boundElements, locked: true, customData } as ExcalidrawElement;
   });
   return { layout, elements: out };
 }

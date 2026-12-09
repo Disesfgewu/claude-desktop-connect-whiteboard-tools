@@ -327,21 +327,6 @@ function Board({ initial, onExpired }: { initial: SessionData; onExpired: () => 
           canvasActions: { loadScene: false, saveToActiveFile: false, export: false, saveAsImage: false, clearCanvas: false },
           tools: { image: false },
         }}
-        renderTopRightUI={() => (
-          <div className="sp-bar">
-            <span className={`sp-dot ${online && !closed ? "on" : "off"}`} title={online ? "已連線" : "離線"} />
-            <span className="sp-board" title={boardName}>
-              {initial.board.title || boardName}
-              {round ? ` · R${round}` : ""}
-            </span>
-            <button className="sp-btn" onClick={openConnect} data-testid="btn-connect">
-              連線其他裝置
-            </button>
-            <button className="sp-btn primary" onClick={submit} disabled={busy} data-testid="btn-submit">
-              {busy ? "送出中…" : "送出"}
-            </button>
-          </div>
-        )}
       >
         <MainMenu>
           <MainMenu.DefaultItems.ToggleTheme />
@@ -349,6 +334,21 @@ function Board({ initial, onExpired }: { initial: SessionData; onExpired: () => 
           <MainMenu.DefaultItems.Help />
         </MainMenu>
       </Excalidraw>
+
+      {/* 自己定位的工具列：不放在 Excalidraw 右上角，避免窄螢幕時被擠出畫面 */}
+      <div className="sp-bar" data-testid="sp-bar">
+        <span className={`sp-dot ${online && !closed ? "on" : "off"}`} title={online ? "已連線" : "離線"} />
+        <span className="sp-board" title={boardName}>
+          {initial.board.title || boardName}
+          {round ? ` · R${round}` : ""}
+        </span>
+        <button className="sp-btn" onClick={openConnect} data-testid="btn-connect">
+          連線其他裝置
+        </button>
+        <button className="sp-btn primary" onClick={submit} disabled={busy} data-testid="btn-submit">
+          {busy ? "送出中…" : "送出"}
+        </button>
+      </div>
 
       {selected && <NodePanel model={model} id={selected} onClose={() => setSelected(null)} onJump={focusNode} />}
 
