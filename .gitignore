@@ -10,3 +10,5 @@ test-results/
 playwright-report/
 coverage/
 .tmp-test/
+.codex-logs/
+.codex-tasks/
